@@ -1,5 +1,6 @@
 <title>WK-pool scoreverloop</title>
 <meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
 <style>
   /* ================= STADION NACHT — committed dark theme ================= */
   :root { color-scheme: dark; }
@@ -162,17 +163,18 @@
   }
   .card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
   .card-title { font-size: 13px; font-weight: 800; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-2); }
-  .zoom-ui { display: flex; align-items: center; gap: 10px; }
+  .zoom-ui { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .zoom-hint { font-size: 12px; color: var(--muted); }
-  .btn-reset {
+  .presets { display: flex; gap: 6px; }
+  .btn-preset {
     font: inherit; font-size: 12px; font-weight: 700;
-    color: var(--pitch); background: var(--accent);
-    border: 0; border-radius: 999px; padding: 7px 14px; cursor: pointer;
-    display: none;
+    color: var(--ink-2); background: rgba(255,255,255,0.04);
+    border: 1px solid var(--hairline); border-radius: 999px;
+    padding: 6px 13px; cursor: pointer;
   }
-  .btn-reset.show { display: inline-block; }
-  .btn-reset:hover { filter: brightness(1.1); }
-  .btn-reset:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .btn-preset:hover { background: rgba(255,255,255,0.09); color: var(--ink); }
+  .btn-preset.active { background: var(--accent); border-color: var(--accent); color: var(--pitch); }
+  .btn-preset:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
   /* ---------- legenda ---------- */
   .legend { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 16px; }
@@ -269,6 +271,18 @@
 
   .foot { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
 
+  @media (max-width: 640px) {
+    .pill { font-size: 11px; padding: 5px 9px 5px 7px; gap: 6px; }
+    .pill .rank { width: 12px; }
+    .pill .score { font-size: 10px; }
+    .card { padding: 14px 12px; border-radius: 14px; }
+    .zoom-hint { display: none; }
+    .tooltip { min-width: 170px; font-size: 12px; }
+    table.full { font-size: 12px; }
+    table.full th, table.full td { padding: 6px 9px; }
+    .pod .pod-cup { height: 62px; }
+  }
+
   @media (prefers-reduced-motion: reduce) {
     * { transition: none !important; animation: none !important; }
     .sky { display: none; }
@@ -284,7 +298,7 @@
     <div class="masthead">
       <div class="eyebrow">WK-pool 2026 · 10 deelnemers · t/m halve finales</div>
       <h1>Scoreverloop</h1>
-      <p class="sub">Cumulatieve score na elke wedstrijd, van de openingswedstrijd tot en met de halve finales (wedstrijd 102). De gouden lijn markeert de poulebonus na wedstrijd 72. Sleep horizontaal over de grafiek om in te zoomen, klik een naam om te isoleren.</p>
+      <p class="sub">Cumulatieve score na elke wedstrijd, van de openingswedstrijd tot en met de halve finales (wedstrijd 102). De gouden lijn markeert de poulebonus na wedstrijd 72. Zoom met scrollen of knijpen, sleep om te schuiven, en tik op een naam om die deelnemer te isoleren.</p>
     </div>
 
     <div class="podium" id="podium"></div>
@@ -293,8 +307,12 @@
       <div class="card-head">
         <div class="card-title">Live stand · wedstrijd 1–102</div>
         <div class="zoom-ui">
-          <span class="zoom-hint" id="zoomHint">sleep om in te zoomen · dubbelklik = reset</span>
-          <button class="btn-reset" id="btnReset" type="button">↺ Volledige periode</button>
+          <span class="zoom-hint" id="zoomHint">scroll of knijp = zoomen · sleep = schuiven · dubbelklik = alles</span>
+          <div class="presets" role="group" aria-label="Zoombereik">
+            <button class="btn-preset" type="button" data-range="all">Alles</button>
+            <button class="btn-preset" type="button" data-range="pre">T/m bonus</button>
+            <button class="btn-preset" type="button" data-range="post">Na bonus</button>
+          </div>
         </div>
       </div>
       <div class="legend" id="legend" role="group" aria-label="Deelnemers filteren"></div>
@@ -409,10 +427,20 @@
     podium.appendChild(d);
   });
 
-  // ---------- layout ----------
-  const W = 1060, H = 470;
-  const padL = 56, padR = 130, padT = 18, padB = 34;
-  const plotW = W - padL - padR, plotH = H - padT - padB;
+  // ---------- layout (responsief) ----------
+  const shellEl = document.getElementById('chartShell');
+  let W = 1060, H = 470, padL = 56, padR = 130, padT = 18, padB = 34, plotW = 0, plotH = 0, endLabels = true;
+  function computeSize() {
+    W = Math.max(300, Math.round(shellEl.clientWidth || 1060));
+    const mobile = W < 640;
+    endLabels = W >= 720;
+    H = mobile ? Math.round(Math.max(320, W * 0.98)) : Math.round(Math.max(360, Math.min(500, W * 0.44)));
+    padL = mobile ? 42 : 56;
+    padR = endLabels ? 130 : (mobile ? 12 : 20);
+    plotW = W - padL - padR;
+    plotH = H - padT - padB;
+  }
+  computeSize();
 
   const svg = document.getElementById('chart');
   const ns = 'http://www.w3.org/2000/svg';
@@ -427,9 +455,8 @@
   const gBonus = el('g', {}); svg.appendChild(gBonus);
   const gSeries = el('g', {}); svg.appendChild(gSeries);
   const gLabels = el('g', {}); svg.appendChild(gLabels);
-  const crosshair = el('line', { y1: padT, y2: H - padB, class: 'crosshair' }); svg.appendChild(crosshair);
-  const brushRect = el('rect', { y: padT, height: plotH, class: 'brush-rect' }); svg.appendChild(brushRect);
-  const capture = el('rect', { x: padL, y: padT, width: plotW, height: plotH, class: 'capture' }); svg.appendChild(capture);
+  const crosshair = el('line', { class: 'crosshair' }); svg.appendChild(crosshair);
+  const capture = el('rect', { class: 'capture' }); svg.appendChild(capture);
 
   // zoom-status
   let i0 = 0, i1 = N - 1;
@@ -471,6 +498,10 @@
 
   function render() {
     const yStep = computeY();
+    svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+    crosshair.setAttribute('y1', padT); crosshair.setAttribute('y2', H - padB);
+    capture.setAttribute('x', padL); capture.setAttribute('y', padT);
+    capture.setAttribute('width', plotW); capture.setAttribute('height', plotH);
     gGrid.textContent = ''; gBonus.textContent = ''; gSeries.textContent = ''; gLabels.textContent = '';
     lineEls = {};
 
@@ -540,8 +571,8 @@
       }
     });
 
-    // directe labels rechts, met botsingscorrectie
-    const ends = seriesDefs.filter(s => s.visible)
+    // directe labels rechts, met botsingscorrectie (alleen op brede schermen)
+    const ends = !endLabels ? [] : seriesDefs.filter(s => s.visible)
       .map(s => ({ s, y: yAt(s.values[i1]) }))
       .sort((a, b) => a.y - b.y);
     const minGap = 27;
@@ -559,7 +590,10 @@
     });
 
     firstRender = false;
-    document.getElementById('btnReset').classList.toggle('show', i0 !== 0 || i1 !== N - 1);
+    presetButtons.forEach(b => {
+      const r = presetRange(b.dataset.range);
+      b.classList.toggle('active', r[0] === i0 && r[1] === i1);
+    });
   }
 
   let highlighted = null;
@@ -577,10 +611,11 @@
     });
   }
 
-  // ---------- hover + brush-zoom ----------
+  // ---------- hover, tap, pan, pinch & scroll-zoom ----------
   const tooltip = document.getElementById('tooltip');
-  const shell = document.getElementById('chartShell');
-  let brushStart = null, brushing = false;
+  const shell = shellEl;
+  const pointers = new Map();
+  let panBase = null, pinchBase = null, moved = false, stickyUntil = 0;
 
   function idxFromEvent(ev) {
     const rect = svg.getBoundingClientRect();
@@ -588,30 +623,25 @@
     const f = (relX - padL) / plotW;
     return Math.max(i0, Math.min(i1, Math.round(i0 + f * (i1 - i0))));
   }
+  function fIdxFromClientX(cx) {
+    const rect = svg.getBoundingClientRect();
+    const relX = ((cx - rect.left) / rect.width) * W;
+    return i0 + ((relX - padL) / plotW) * (i1 - i0);
+  }
+  function setRange(a, b) {
+    const span = Math.max(4, Math.min(N - 1, Math.round(b - a)));
+    const start = Math.round(Math.max(0, Math.min(N - 1 - span, a)));
+    if (start !== i0 || start + span !== i1) { i0 = start; i1 = start + span; render(); }
+  }
+  function zoomAround(fIdx, factor) {
+    const span = (i1 - i0) / factor;
+    const ratio = (fIdx - i0) / (i1 - i0);
+    const a = fIdx - ratio * span;
+    setRange(a, a + span);
+  }
+  function hideTip() { crosshair.style.opacity = 0; tooltip.classList.remove('show'); }
 
-  capture.addEventListener('pointerdown', (ev) => {
-    brushStart = idxFromEvent(ev);
-    brushing = false;
-    capture.setPointerCapture(ev.pointerId);
-  });
-
-  capture.addEventListener('pointermove', (ev) => {
-    const idx = idxFromEvent(ev);
-
-    if (brushStart !== null) {
-      if (Math.abs(idx - brushStart) >= 1) brushing = true;
-      if (brushing) {
-        const a = Math.min(brushStart, idx), b = Math.max(brushStart, idx);
-        brushRect.setAttribute('x', xAt(a));
-        brushRect.setAttribute('width', Math.max(1, xAt(b) - xAt(a)));
-        brushRect.style.opacity = 1;
-        tooltip.classList.remove('show');
-        crosshair.style.opacity = 0;
-        return;
-      }
-    }
-
-    // gewone hover
+  function showTipAt(idx) {
     const x = xAt(idx);
     crosshair.setAttribute('x1', x); crosshair.setAttribute('x2', x);
     crosshair.style.opacity = 1;
@@ -642,27 +672,105 @@
     if (left > shellRect.width - tooltip.offsetWidth - 8) left = px - tooltip.offsetWidth - 16;
     tooltip.style.left = Math.max(4, left) + 'px';
     tooltip.style.top = '8px';
-  });
-
-  function endBrush(ev) {
-    if (brushStart !== null && brushing) {
-      const idx = idxFromEvent(ev);
-      const a = Math.min(brushStart, idx), b = Math.max(brushStart, idx);
-      if (b - a >= 2) { i0 = a; i1 = b; render(); }
-    }
-    brushStart = null; brushing = false;
-    brushRect.style.opacity = 0;
   }
-  capture.addEventListener('pointerup', endBrush);
-  capture.addEventListener('pointercancel', () => { brushStart = null; brushing = false; brushRect.style.opacity = 0; });
-  capture.addEventListener('pointerleave', () => {
-    crosshair.style.opacity = 0;
-    tooltip.classList.remove('show');
+
+  capture.addEventListener('pointerdown', (ev) => {
+    capture.setPointerCapture(ev.pointerId);
+    pointers.set(ev.pointerId, ev.clientX);
+    moved = false;
+    if (pointers.size === 1) {
+      panBase = { i0, i1, x: ev.clientX };
+    } else if (pointers.size === 2) {
+      const xs = [...pointers.values()];
+      pinchBase = { i0, i1, xA: xs[0], xB: xs[1] };
+      panBase = null;
+      hideTip();
+    }
   });
 
-  function resetZoom() { i0 = 0; i1 = N - 1; render(); }
-  svg.addEventListener('dblclick', resetZoom);
-  document.getElementById('btnReset').addEventListener('click', resetZoom);
+  capture.addEventListener('pointermove', (ev) => {
+    if (pointers.has(ev.pointerId)) pointers.set(ev.pointerId, ev.clientX);
+
+    // knijpen: twee vingers herschalen het bereik
+    if (pointers.size === 2 && pinchBase) {
+      const rect = svg.getBoundingClientRect();
+      const f = cx => ((((cx - rect.left) / rect.width) * W) - padL) / plotW;
+      const fA0 = f(pinchBase.xA), fB0 = f(pinchBase.xB);
+      const bspan = pinchBase.i1 - pinchBase.i0;
+      const iA = pinchBase.i0 + fA0 * bspan;
+      const iB = pinchBase.i0 + fB0 * bspan;
+      const xs = [...pointers.values()];
+      const fA1 = f(xs[0]), fB1 = f(xs[1]);
+      if (Math.abs(fB1 - fA1) > 0.02 && Math.abs(fB0 - fA0) > 0.001) {
+        const span = (iB - iA) / (fB1 - fA1);
+        if (isFinite(span) && span > 0) setRange(iA - fA1 * span, iA - fA1 * span + span);
+      }
+      moved = true;
+      return;
+    }
+
+    // slepen: schuif het zichtbare venster
+    if (pointers.size === 1 && panBase) {
+      if (Math.abs(ev.clientX - panBase.x) > 4) moved = true;
+      if (moved) {
+        const span = panBase.i1 - panBase.i0;
+        const rect = svg.getBoundingClientRect();
+        const dIdx = ((panBase.x - ev.clientX) / rect.width) * W / plotW * span;
+        const a = Math.round(Math.max(0, Math.min(N - 1 - span, panBase.i0 + dIdx)));
+        if (a !== i0) { i0 = a; i1 = a + span; render(); }
+        hideTip();
+        return;
+      }
+    }
+
+    if (pointers.size === 0) showTipAt(idxFromEvent(ev));
+  });
+
+  function endPointer(ev) {
+    if (!pointers.has(ev.pointerId)) return;
+    pointers.delete(ev.pointerId);
+    if (pointers.size < 2) pinchBase = null;
+    if (pointers.size === 1) {
+      const xs = [...pointers.values()];
+      panBase = { i0, i1, x: xs[0] };
+    }
+    if (pointers.size === 0) {
+      panBase = null;
+      // tik op mobiel: tooltip even vasthouden
+      if (!moved && ev.pointerType === 'touch') {
+        showTipAt(idxFromEvent(ev));
+        stickyUntil = Date.now() + 3500;
+        setTimeout(() => { if (Date.now() >= stickyUntil) hideTip(); }, 3600);
+      }
+    }
+  }
+  capture.addEventListener('pointerup', endPointer);
+  capture.addEventListener('pointercancel', endPointer);
+  capture.addEventListener('pointerleave', () => { if (Date.now() > stickyUntil) hideTip(); });
+
+  svg.addEventListener('wheel', (ev) => {
+    ev.preventDefault();
+    zoomAround(fIdxFromClientX(ev.clientX), Math.exp(-ev.deltaY * 0.0018));
+  }, { passive: false });
+
+  function presetRange(key) {
+    if (key === 'pre') return [0, bonusIndex - 1];
+    if (key === 'post') return [bonusIndex + 1, N - 1];
+    return [0, N - 1];
+  }
+  const presetButtons = [...document.querySelectorAll('.btn-preset')];
+  presetButtons.forEach(b => b.addEventListener('click', () => {
+    const r = presetRange(b.dataset.range);
+    i0 = r[0]; i1 = r[1]; render();
+  }));
+
+  svg.addEventListener('dblclick', () => { i0 = 0; i1 = N - 1; render(); });
+
+  let lastShellW = 0;
+  new ResizeObserver(() => {
+    const w = shellEl.clientWidth;
+    if (Math.abs(w - lastShellW) > 8) { lastShellW = w; computeSize(); render(); }
+  }).observe(shellEl);
 
   // ---------- legenda ----------
   const legend = document.getElementById('legend');
